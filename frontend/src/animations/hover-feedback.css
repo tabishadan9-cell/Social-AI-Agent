@@ -1,0 +1,47 @@
+/* Keep feedback local to controls so opening a menu or dialog never moves its anchor. */
+@media (hover: hover) and (pointer: fine) {
+  :where(.auth-shell, .dash-shell) :where(
+    button:not(:disabled, [aria-disabled="true"]),
+    a[href]:not([aria-disabled="true"]),
+    input:is([type="checkbox"], [type="radio"], [type="range"]):not(:disabled),
+    summary
+  ):hover {
+    filter: brightness(1.16);
+  }
+
+  :where(.auth-shell, .dash-shell) :where(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"], :disabled, [readonly]),
+    select:not(:disabled),
+    textarea:not(:disabled, [readonly]),
+    [contenteditable="true"]
+  ):hover:not(:focus) {
+    outline: 1px solid #a9a0f5;
+    outline-offset: -1px;
+  }
+
+  :where(.auth-shell, .dash-shell) :where(
+    input:is([type="checkbox"], [type="radio"], [type="range"]),
+    select
+  ):not(:disabled):hover {
+    cursor: pointer;
+  }
+
+  .dash-shell :is(.accounts-row, .analytics-metrics article):hover {
+    border-color: #9a8cda;
+  }
+
+  .dash-shell .sidebar-robot:hover img {
+    filter: drop-shadow(0 0 .95cqw #6874ffc2) brightness(1.09);
+  }
+
+  .dash-shell .agent-scene:hover img {
+    filter: drop-shadow(0 0 .95cqw #6874ffc2) brightness(1.09);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :where(.auth-shell, .dash-shell) :where(button, a[href], input, select, textarea, summary),
+  :where(.dash-shell) :where(.accounts-row, .analytics-metrics article, .sidebar-robot img, .agent-scene img) {
+    transition: filter 160ms ease, border-color 160ms ease, outline-color 160ms ease;
+  }
+}

@@ -1,0 +1,40 @@
+.ambient-wave {
+  position: absolute;
+  inset: auto 0 0;
+  height: clamp(32px, 6cqw, 96px);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ambient-wave i {
+  position: absolute;
+  top: 48%;
+  width: 44%;
+  height: max(85px, 15cqw);
+  border-radius: 50%;
+  border-top: 2px solid #b34cfb;
+  background: linear-gradient(#8e23e266, #20174555 46%, transparent);
+  box-shadow: 0 -.3cqw 1.5cqw #912aef89;
+  transform: rotate(9deg);
+  animation: wave-sway 8s ease-in-out infinite alternate;
+}
+
+.ambient-wave i:nth-child(1) { left: -9%; }
+.ambient-wave i:nth-child(2) {
+  left: 10%;
+  top: 70%;
+  transform: rotate(3deg);
+  border-color: #11baff;
+  background: linear-gradient(#0379e783, transparent);
+  box-shadow: 0 -.3cqw 1.3cqw #079bf88c;
+  animation-delay: -3s;
+}
+.ambient-wave i:nth-child(3) { right: -4%; top: 64%; animation-delay: -5s; }
+
+@keyframes wave-sway {
+  to { translate: 5% -8%; rotate: -7deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-wave i { animation: none; }
+}

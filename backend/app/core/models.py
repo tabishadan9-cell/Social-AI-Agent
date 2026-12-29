@@ -1,0 +1,1 @@
+DEFAULT_OLLAMA_MODEL = "qwen3:1.7b"

@@ -1,0 +1,14 @@
+.brand-mark {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 2rem;
+  aspect-ratio: 1;
+  filter: drop-shadow(0 0 6px #7357ff75);
+  vertical-align: middle;
+}
+.brand-mark i { position: absolute; inset: 0; }
+.brand-mark i:nth-child(1) { clip-path: polygon(50% 4%, 94% 28%, 50% 53%, 6% 28%); background: linear-gradient(130deg, #e099ff, #36c7ff 87%); }
+.brand-mark i:nth-child(2) { clip-path: polygon(6% 28%, 50% 53%, 50% 97%, 6% 72%); background: linear-gradient(150deg, #b340fe 22%, #6d2be5 75%); }
+.brand-mark i:nth-child(3) { clip-path: polygon(50% 53%, 94% 28%, 94% 72%, 50% 97%); background: linear-gradient(147deg, #78aafe, #3820ae 77%); }
+.brand-mark i:nth-child(4) { clip-path: polygon(50% 24%, 73% 36%, 50% 49%, 27% 36%); background: #211260; }

@@ -1,0 +1,99 @@
+.space-scene {
+  position: absolute;
+  inset: 0;
+  width: 53%;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, #000 0 89%, transparent);
+}
+
+.space-scene__stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 75%;
+  user-select: none;
+}
+
+.space-scene__hover {
+  position: absolute;
+  top: 4%;
+  left: 48%;
+  width: 92%;
+  aspect-ratio: 1;
+  translate: -50% 0;
+  clip-path: circle(50%);
+  pointer-events: auto;
+  perspective: 850px;
+  isolation: isolate;
+}
+
+.space-scene__depth {
+  position: absolute;
+  inset: 4%;
+  display: grid;
+  place-items: center;
+  transform: translate3d(var(--scene-x, 0px), var(--scene-y, 0px), 0)
+    rotateX(var(--scene-tilt-x, 0deg)) rotateY(var(--scene-tilt-y, 0deg));
+  transition: transform 420ms cubic-bezier(.2, .75, .25, 1);
+  pointer-events: none;
+}
+
+.space-scene__hover:hover .space-scene__depth {
+  transition-duration: 155ms;
+}
+
+.space-scene__art {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 0 12px #7340fa42);
+  user-select: none;
+}
+
+.space-scene__orbit {
+  position: absolute;
+  left: 22%;
+  top: 65%;
+  width: 52%;
+  height: 18%;
+  border-radius: 50%;
+  border: 1px solid #7de9ff;
+  border-right-color: transparent;
+  border-top-color: #b875ff55;
+  box-shadow: inset 0 0 10px #6486ff83, 0 0 9px #7459ff82;
+  animation: hologram-orbit 5s ease-in-out infinite;
+}
+
+.space-scene__orbit--inner {
+  top: 74%;
+  left: 30%;
+  width: 39%;
+  height: 11%;
+  border-color: #83dbff80 transparent #ce8dffba #9ddfff80;
+  animation-delay: -2.5s;
+}
+
+@keyframes hologram-orbit {
+  0%, 100% { opacity: .25; transform: rotateX(62deg) rotateZ(-18deg); }
+  50% { opacity: .74; transform: translateY(-.6cqw) rotateX(66deg) rotateZ(24deg); }
+}
+
+@media (max-width: 679px) {
+  .space-scene {
+    width: min(100%, 470px);
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: auto;
+    height: clamp(205px, 72vw, 310px);
+    mask-image: linear-gradient(#000 75%, transparent);
+  }
+  .space-scene__hover { width: min(71%, 250px); left: 50%; top: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .space-scene__depth { transform: none; transition: none; }
+  .space-scene__orbit { animation: none; opacity: 0; }
+}
