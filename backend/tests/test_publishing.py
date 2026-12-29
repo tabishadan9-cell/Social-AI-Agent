@@ -251,3 +251,99 @@ def test_official_adapters_create_and_verify(platform, account, expected_id):
         assert identifier == expected_id
         assert adapter.verify(identifier).startswith("https://")
     assert seen[-1][0] == "GET"
+
+
+@pytest.mark.parametrize("case", ["ten_images", "changed_order", "changed_bytes", "failed_upload", "too_many"])
+def test_manual_linkedin_images(case, tmp_path, monkeypatch):
+    from io import BytesIO
+    import json
+    from PIL import Image
+
+    url = os.getenv("APP_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set APP_TEST_DATABASE_URL to an isolated PostgreSQL database")
+    monkeypatch.setenv("PUBLISHING_ENABLED", "1")
+    monkeypatch.setenv("PUBLISHING_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    engine = research_engine(url)
+    store = workspace.WorkspaceStore(engine)
+    owner, _ = store.register(f"{uuid4()}@example.test", "Publisher", "Test", "test-pass-12")
+    user = UUID(owner["id"])
+    account = {"id": "test-member", "platform": "LinkedIn", "enabled": True,
+               "permissions": {"post": True, "schedule": True}}
+    post = {"id": str(uuid4()), "platform": "LinkedIn", "title": "Opening line", "body": "The full story.",
+            "date": "", "timezone": "UTC", "status": "Draft", "approval": "Pending", "composer": {"media": []}}
+    folder = tmp_path / str(user)
+    folder.mkdir()
+    originals = []
+    with engine.begin() as connection:
+        publishing.store_connection(connection, user, account["id"], "LinkedIn", {
+            "personal_oauth": True, "access_token": "mock", "account": "urn:li:person:mock",
+            "scope": "openid profile w_member_social"})
+        for index in range(21 if case == "too_many" else 10):
+            stream = BytesIO()
+            Image.new("RGB", (200, 200), (index, 0, 0)).save(stream, format="PNG")
+            data = stream.getvalue()
+            originals.append(data)
+            media_id = uuid4()
+            (folder / str(media_id)).write_bytes(data)
+            connection.execute(insert(workspace.media).values(id=media_id, user_id=user, name="image.png",
+                                                             mime="image/png", size=len(data)))
+            post["composer"]["media"].append({"id": str(media_id), "kind": "image"})
+    state = store.patch(user, store.snapshot(user)["version"], {
+        "posts": [post], "accounts": [account], "automaticPublishing": True})
+    due = datetime.now(UTC) + timedelta(hours=1)
+    scheduled = dict(post, date=due.isoformat(), status="Scheduled", approval="Approved")
+    with pytest.raises(ValueError, match="Approve this LinkedIn draft"):
+        store.patch(user, state["version"], {"posts": [scheduled]})
+    if case == "too_many":
+        with pytest.raises(ValueError, match="up to 20"):
+            store.human_approve(user, post["id"], tmp_path)
+        engine.dispose()
+        return
+    state = store.human_approve(user, post["id"], tmp_path)
+    assert state["posts"][0]["approval"] == "Approved"
+    if case == "changed_order":
+        post["composer"]["media"].reverse()
+        edited = store.patch(user, state["version"], {"posts": [dict(post, approval="Approved")]})
+        assert edited["posts"][0]["approval"] == "Pending"
+        engine.dispose()
+        return
+    store.patch(user, state["version"], {"posts": [scheduled]})
+    if case == "changed_bytes":
+        (folder / post["composer"]["media"][0]["id"]).write_bytes(originals[1])
+    due = datetime.now(UTC) - timedelta(minutes=1)
+    scheduled["date"] = due.isoformat()
+    with engine.begin() as connection:
+        connection.execute(update(workspace.workspaces).where(workspace.workspaces.c.user_id == user)
+                           .values(state={**state, "posts": [scheduled]}))
+        connection.execute(update(scheduling.entries).where(scheduling.entries.c.user_id == user)
+                           .values(due_at=due, status="awaiting_publisher"))
+    uploads, published = [], []
+
+    def respond(request):
+        if request.url.path == "/v2/userinfo":
+            return httpx.Response(200, json={"sub": "mock"})
+        if request.url.path == "/rest/images":
+            index = len(uploads)
+            return httpx.Response(200, json={"value": {"image": f"urn:li:image:{index}",
+                                                       "uploadUrl": f"https://www.linkedin.com/upload/{index}"}})
+        if request.url.path.startswith("/upload/"):
+            uploads.append(request.content)
+            return httpx.Response(400 if case == "failed_upload" and len(uploads) == 3 else 201)
+        assert request.url.path == "/rest/posts" and request.method == "POST"
+        published.append(json.loads(request.content))
+        return httpx.Response(201, headers={"x-restli-id": "urn:li:share:123"})
+
+    for _ in range(2):
+        publishing.deliver(engine, user, post["id"], account["id"], due, tmp_path,
+                           transport=httpx.MockTransport(respond))
+    if case == "ten_images":
+        assert uploads == originals
+        assert len(published) == 1
+        assert published[0]["commentary"] == "Opening line\n\nThe full story."
+        assert published[0]["content"]["multiImage"]["images"] == [
+            {"id": f"urn:li:image:{index}"} for index in range(10)]
+    else:
+        assert not published
+        assert uploads == (originals[:3] if case == "failed_upload" else [])
+    engine.dispose()

@@ -182,6 +182,10 @@ class WorkspaceStore:
             if "assets" in values or "posts" in values:
                 self._validate_new_media(connection, user_id, row.state, state)
             if 'posts' in values:
+                approved_ids = {post["id"] for post in state["posts"] if post.get("approval") == "Approved"}
+                revoked = [post["id"] for post in row.state["posts"]
+                           if post.get("approval") == "Approved" and post["id"] not in approved_ids]
+                self._clear_manual_approvals(connection, user_id, revoked)
                 self.require_completed_checkpoint(connection, user_id, row.state, state)
                 reconcile(connection, user_id, row.state, state)
             connection.execute(update(workspaces).where(workspaces.c.user_id == user_id).values(
@@ -217,6 +221,7 @@ class WorkspaceStore:
                         ).values(status="deleted"))
 
             self._withdraw_approvals(connection, user_id, state, affected)
+            self._clear_manual_approvals(connection, user_id, [post["id"] for post in affected])
             connection.execute(update(workspaces).where(workspaces.c.user_id == user_id).values(
                 version=version + 1, state=state,
             ))
@@ -226,6 +231,14 @@ class WorkspaceStore:
             except OSError:
                 logging.getLogger(__name__).warning("Could not clean up removed workspace media.")
         return {"version": version + 1, **state}
+
+    @staticmethod
+    def _clear_manual_approvals(connection, user_id, ids):
+        from app.services.publishing import manual_approvals
+
+        if ids:
+            connection.execute(delete(manual_approvals).where(
+                manual_approvals.c.user_id == user_id, manual_approvals.c.post_id.in_(ids)))
 
     @staticmethod
     def _validate_new_media(connection, user_id, previous, state):
@@ -299,11 +312,19 @@ class WorkspaceStore:
                 post.pop("reviewScore", None)
                 post["reviewPassed"] = False
 
-    def human_approve(self, user_id: UUID, post_id: str) -> dict:
+    def human_approve(self, user_id: UUID, post_id: str, media_root: Path | None = None) -> dict:
         with self.engine.begin() as connection:
             row = connection.execute(select(workspaces).where(workspaces.c.user_id == user_id).with_for_update()).one()
             posts = row.state["posts"]
             draft = next((post for post in posts if post["id"] == post_id), None)
+            if draft and not draft.get("workflowId") and media_root is not None:
+                from app.services.publishing import approve_manual_linkedin
+
+                approve_manual_linkedin(connection, user_id, row.state, draft, media_root)
+                connection.execute(update(workspaces).where(workspaces.c.user_id == user_id).values(
+                    version=row.version + 1, state=row.state,
+                ))
+                return {"version": row.version + 1, **row.state}
             if not draft or not draft.get("workflowId") or not draft.get("reviewPassed") or draft["status"] != "Draft":
                 raise ValueError("This draft needs a passing automated review first.")
             job = connection.execute(select(jobs).where(jobs.c.user_id == user_id,
@@ -335,8 +356,13 @@ class WorkspaceStore:
     @staticmethod
     def require_completed_checkpoint(connection, user_id, previous, state):
         old = {post["id"]: post for post in previous["posts"]}
-        run_ids = {UUID(post["workflowId"]) for post in state["posts"]
-                   if post.get("workflowId") and post["status"] == "Scheduled" and post != old.get(post["id"])}
+        from app.services.publishing import check_manual_schedule
+
+        scheduled = [post for post in state["posts"]
+                     if post["status"] == "Scheduled" and post != old.get(post["id"])]
+        for post in scheduled:
+            check_manual_schedule(connection, user_id, state, post)
+        run_ids = {UUID(post["workflowId"]) for post in scheduled if post.get("workflowId")}
         if run_ids and connection.scalar(select(jobs.c.id).where(jobs.c.user_id == user_id,
             jobs.c.id.in_(run_ids), jobs.c.status.in_(("awaiting_approval", "canceled"))).limit(1)):
             raise ValueError("Complete the workflow approval checkpoint before scheduling this draft.")
@@ -391,3 +417,10 @@ class WorkspaceStore:
                     raise ValueError("Only the Review Agent can change a review score.")
             elif post.get("workflowId") or post.get("reviewPassed") or post.get("reviewScore") is not None:
                 raise ValueError("Only the workflow service can create agent draft provenance.")
+            elif old and old.get("approval") == "Approved" and old["platform"] == "LinkedIn":
+                before, after = old.get("composer") or {}, post.get("composer") or {}
+                changed = any(old.get(key) != post.get(key) for key in ("title", "body", "platform", "selectedPlatforms"))
+                if changed or before.get("media") != after.get("media"):
+                    if post["status"] != "Draft":
+                        raise ValueError("Review the edited LinkedIn draft before scheduling.")
+                    post["approval"] = "Pending"

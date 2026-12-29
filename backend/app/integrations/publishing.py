@@ -84,21 +84,28 @@ class LinkedIn(Adapter):
         self.headers.update({"LinkedIn-Version": os.getenv("PUBLISH_LINKEDIN_VERSION", "202607"),
                              "X-Restli-Protocol-Version": "2.0.0"})
 
+    def upload_image(self, image: ImageAsset) -> dict:
+        response = self.request("POST", self.base + "images?action=initializeUpload",
+                                json={"initializeUploadRequest": {"owner": self.account}})
+        upload = self.field(response, "value", "uploadUrl")
+        urn = self.field(response, "value", "image")
+        host = urlsplit(upload)
+        if host.scheme != "https" or host.hostname != "www.linkedin.com" or host.username or host.password:
+            raise DeliveryError("LinkedIn returned an unexpected image upload URL.")
+        self.request("PUT", upload, content=image.data)
+        return {"id": urn}
+
     def create(self, text, image):
         payload = {"author": self.account, "commentary": text, "visibility": "PUBLIC",
                    "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [],
                                     "thirdPartyDistributionChannels": []},
                    "lifecycleState": "PUBLISHED", "isReshareDisabledByAuthor": False}
-        if image:
-            response = self.request("POST", self.base + "images?action=initializeUpload",
-                                    json={"initializeUploadRequest": {"owner": self.account}})
-            upload = self.field(response, "value", "uploadUrl")
-            urn = self.field(response, "value", "image")
-            host = urlsplit(upload)
-            if host.scheme != "https" or host.hostname != "www.linkedin.com" or host.username or host.password:
-                raise DeliveryError("LinkedIn returned an unexpected image upload URL.")
-            self.request("PUT", upload, content=image.data)
-            payload["content"] = {"media": {"id": urn}}
+        if isinstance(image, tuple):
+            if not 2 <= len(image) <= 20:
+                raise DeliveryError("LinkedIn supports 2 to 20 images in a multi-image post.")
+            payload["content"] = {"multiImage": {"images": [self.upload_image(item) for item in image]}}
+        elif image:
+            payload["content"] = {"media": self.upload_image(image)}
         response = self.request("POST", self.base + "posts", creates=True, json=payload)
         identifier = response.headers.get("x-restli-id")
         if response.status_code != 201 or not identifier or not re.fullmatch(r"urn:li:(?:share|ugcPost):[0-9]+", identifier):

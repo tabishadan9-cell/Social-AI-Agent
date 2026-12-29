@@ -20,6 +20,15 @@ from app.database.workspace import jobs, media, workspaces
 from app.integrations.publishing import ADAPTERS, DeliveryError, ImageAsset
 from app.services.scheduling import activity, approved, entries, local_time, metadata, targets
 
+manual_approvals = Table(
+    "app_manual_linkedin_approvals", metadata,
+    Column("user_id", Uuid, primary_key=True),
+    Column("post_id", String(64), primary_key=True),
+    Column("account_id", String(100), nullable=False),
+    Column("fingerprint", String(64), nullable=False),
+    Column("approved_at", DateTime(timezone=True), nullable=False),
+)
+
 connections = Table(
     "app_publish_connections", metadata,
     Column("user_id", Uuid, primary_key=True),
@@ -178,10 +187,20 @@ def image_for(connection, user, post, media_root):
     attachments = (post.get("composer") or {}).get("media", [])
     if not attachments:
         return None
-    if len(attachments) != 1 or attachments[0]["kind"] != "image":
-        raise DeliveryError("Publishing supports one attached image.")
+    limit = 20 if post["platform"] == "LinkedIn" else 1
+    if len(attachments) > limit or any(item.get("kind") != "image" for item in attachments):
+        raise DeliveryError(f"Publishing supports up to {limit} images on this platform.")
+    if any(not isinstance(item.get("id"), str) for item in attachments):
+        raise DeliveryError("Each attached image needs a saved media ID.")
+    if len({item["id"] for item in attachments}) != len(attachments):
+        raise DeliveryError("Each attached image must be distinct.")
+    images = tuple(load_image(connection, user, item, media_root) for item in attachments)
+    return images[0] if len(images) == 1 else images
+
+
+def load_image(connection, user, attachment, media_root):
     try:
-        identifier = UUID(attachments[0]["id"])
+        identifier = UUID(attachment["id"])
         record = connection.execute(select(media).where(media.c.id == identifier, media.c.user_id == user)).mappings().one()
         path = Path(media_root) / str(user) / str(identifier)
         if record["size"] > 5_000_000 or path.stat().st_size != record["size"]:
@@ -203,6 +222,72 @@ def image_for(connection, user, post, media_root):
         raise DeliveryError("Attached image is unavailable, invalid, or exceeds publishing limits.") from None
 
 
+def manual_caption(post):
+    title, body = post["title"].strip(), post["body"].strip()
+    if body == title or body.startswith(title + "\n"):
+        return body
+    return "\n\n".join(part for part in (title, body) if part)
+
+
+def manual_fingerprint(post, image, profile):
+    images = image if isinstance(image, tuple) else (image,) if image else ()
+    details = [profile, post["title"], post["body"], post["platform"], post.get("selectedPlatforms"),
+               [(item["id"], sha256(asset.data).hexdigest()) for item, asset in
+                zip((post.get("composer") or {}).get("media", []), images, strict=True)]]
+    return sha256(json.dumps(details, ensure_ascii=False).encode()).hexdigest()
+
+
+def approve_manual_linkedin(connection, user, state, post, media_root):
+    """Record explicit human approval of a manually composed post, separate from agent reviews."""
+    from app.agents.review_checks import CREDENTIAL
+
+    if post.get("workflowId") or post["status"] != "Draft" or post.get("approval") != "Pending":
+        raise ValueError("Request approval for this draft first.")
+    if post["platform"] != "LinkedIn" or (post.get("selectedPlatforms") or ["LinkedIn"]) != ["LinkedIn"]:
+        raise ValueError("Use a LinkedIn-only draft for this approval.")
+    caption = manual_caption(post)
+    if not caption or len(caption) > ADAPTERS["LinkedIn"].limit or CREDENTIAL.search(caption):
+        raise ValueError("Check the LinkedIn caption for length and private credentials.")
+    account = targets(post, state)[0]
+    secret = connection.scalar(select(connections.c.secret).where(
+        connections.c.user_id == user, connections.c.account_id == account["id"],
+        connections.c.platform == "LinkedIn",
+    ))
+    if not secret:
+        raise ValueError("Connect the LinkedIn profile before approving the draft.")
+    try:
+        profile = json.loads(cipher().decrypt(secret.encode()))["account"]
+        image = image_for(connection, user, post, media_root)
+    except DeliveryError as exc:
+        raise ValueError(str(exc)) from exc
+    record = upsert(manual_approvals).values(
+        user_id=user, post_id=post["id"], account_id=account["id"],
+        fingerprint=manual_fingerprint(post, image, profile), approved_at=datetime.now(UTC),
+    )
+    connection.execute(record.on_conflict_do_update(
+        index_elements=[manual_approvals.c.user_id, manual_approvals.c.post_id],
+        set_={key: record.excluded[key] for key in ("fingerprint", "account_id", "approved_at")},
+    ))
+    post["approval"] = "Approved"
+
+
+def check_manual_schedule(connection, user, state, post):
+    if post.get("workflowId") or "LinkedIn" not in (post.get("selectedPlatforms") or [post["platform"]]):
+        return
+    account = next(item for item in targets(post, state) if item["platform"] == "LinkedIn")
+    connected = connection.scalar(select(connections.c.account_id).where(
+        connections.c.user_id == user, connections.c.account_id == account["id"],
+        connections.c.platform == "LinkedIn",
+    ))
+    if not connected:
+        return
+    approved_account = connection.scalar(select(manual_approvals.c.account_id).where(
+        manual_approvals.c.user_id == user, manual_approvals.c.post_id == post["id"],
+    ))
+    if not approved(post) or approved_account != connected:
+        raise ValueError("Approve this LinkedIn draft in Content Studio before scheduling.")
+
+
 def revalidate(engine, entry, original_post, expected_secret=None):
     with engine.connect() as connection:
         workspace = connection.scalar(select(workspaces.c.state).where(workspaces.c.user_id == entry["user_id"]))
@@ -222,9 +307,17 @@ def revalidate(engine, entry, original_post, expected_secret=None):
     if not permitted:
         raise DeliveryError("Publishing permission was removed before submission.")
 
-def require_personal_approval(connection, user, post, image):
-    """Require the human checkpoint for this exact reviewed post, even in autonomous mode."""
-    if not post.get("workflowId") or not post.get("reviewPassed"):
+def require_personal_approval(connection, user, post, image, account_id, profile):
+    """Verify the human approval against the exact content and LinkedIn profile."""
+    if not post.get("workflowId"):
+        approved_version = connection.scalar(select(manual_approvals.c.fingerprint).where(
+            manual_approvals.c.user_id == user, manual_approvals.c.post_id == post["id"],
+            manual_approvals.c.account_id == account_id,
+        ))
+        if approved_version != manual_fingerprint(post, image, profile):
+            raise DeliveryError("The exact LinkedIn draft and its images require human approval.")
+        return
+    if not post.get("reviewPassed") or isinstance(image, tuple):
         raise DeliveryError("Personal LinkedIn publishing requires a reviewed and human-approved draft.")
     job = connection.execute(select(jobs).where(
         jobs.c.id == UUID(post["workflowId"]), jobs.c.user_id == user,
@@ -264,8 +357,8 @@ def deliver(engine, user, post_id, account_id, due_at, media_root, *, transport=
             if personal and os.getenv("PUBLISHING_ENABLED") != "1":
                 raise DeliveryError("Personal LinkedIn OAuth is in connection testing mode.")
             image = image_for(connection, user, post, media_root)
-            if personal:
-                require_personal_approval(connection, user, post, image)
+            if personal or (entry["platform"] == "LinkedIn" and not post.get("workflowId")):
+                require_personal_approval(connection, user, post, image, account_id, token["account"])
         adapter_type = ADAPTERS[entry["platform"]]
         scopes = set(str(token.get("scope", "")).split())
         required = adapter_type.scopes
@@ -273,7 +366,8 @@ def deliver(engine, user, post_id, account_id, due_at, media_root, *, transport=
             required = frozenset({"w_organization_social"})
         if not required <= scopes or (image and entry["platform"] == "X (Twitter)" and "media.write" not in scopes):
             raise DeliveryError("The connection lacks required publishing permissions.")
-        caption = post["body"].strip()
+        caption = (manual_caption(post) if entry["platform"] == "LinkedIn" and not post.get("workflowId")
+                   else post["body"].strip())
         if not caption or len(caption) > adapter_type.limit or (token.get("account") is None):
             raise DeliveryError("Post text or account identity does not satisfy platform limits.")
         if entry["platform"] == "LinkedIn":

@@ -263,9 +263,9 @@ def remove_content(body: StudioRemoval, request: Request, user_id: UUID = Depend
 @router.post("/workspace/posts/{post_id}/approve")
 def approve(post_id: UUID, request: Request, user_id: UUID = Depends(require_user), db: WorkspaceStore = Depends(store)):
     try:
-        state = db.human_approve(user_id, str(post_id))
+        state = db.human_approve(user_id, str(post_id), request.app.state.media_root)
         post = next(item for item in state["posts"] if item["id"] == str(post_id))
-        if request.app.state.workflows.complete_approval(user_id, UUID(post["workflowId"])):
+        if post.get("workflowId") and request.app.state.workflows.complete_approval(user_id, UUID(post["workflowId"])):
             return db.snapshot(user_id)
         return state
     except ValueError as error:

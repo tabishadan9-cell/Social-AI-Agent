@@ -240,7 +240,10 @@ export function CreatePostPage({ name, drafts, connections, toggleConnection, on
     const selected = target.filter(platform => connections[platform]);
     if (!text.trim()) { setError("Write some post content first."); setTab("Compose"); return; }
     if (!selected.length && status !== "Draft") { setError("Select at least one connected platform."); setTab("Compose"); return; }
-    if (status !== "Draft" && approval === "Pending") { setError("Approve this draft in Content Studio first."); return; }
+    if (status !== "Draft" && (approval === "Pending" || (selected.includes("LinkedIn") && approval !== "Approved"))) {
+      setError("Save a draft and approve it in Content Studio before scheduling.");
+      return;
+    }
     if (status !== "Draft" && selected.some(platform=>!canUsePlatform(platform,status === "Scheduled" ? "schedule" : "post"))) { setError("One or more selected platforms are missing the required account permission."); return; }
     if (status === "Scheduled" && (!date || !time)) { setError("Choose a date and time to schedule your post."); return; }
     if (status === "Scheduled") {
@@ -249,7 +252,7 @@ export function CreatePostPage({ name, drafts, connections, toggleConnection, on
     }
     const id = draftId ?? crypto.randomUUID();
     setSaving(true);
-    try { await onSave({ id, ...provenance, approval, title: title.trim().slice(0, 120), body, platform: selected[0] ?? target[0] ?? "LinkedIn", selectedPlatforms: status === "Draft" ? (target.length ? target : [preview]) : selected, date: status === "Scheduled" ? `${date}T${time}` : "", timezone: zone, status, composer: { html, media, activeMedia, poll, cta, date, time } });
+    try { await onSave({ id, ...provenance, approval, title: title.trim().slice(0, 120), body: title.trim().length > 120 ? text.trim() : body, platform: selected[0] ?? target[0] ?? "LinkedIn", selectedPlatforms: status === "Draft" ? (target.length ? target : [preview]) : selected, date: status === "Scheduled" ? `${date}T${time}` : "", timezone: zone, status, composer: { html, media, activeMedia, poll, cta, date, time } });
     setError("");
     setDraftId(id);
     notify(status === "Draft" ? "Draft saved." : "Post scheduled.");
