@@ -23,4 +23,4 @@ def build_writer_agent(settings: WriterSettings, stack: ExitStack, *, preference
     )
     store = PostgresWriterStore(engine, BgeEmbedder(settings.embedding_path), settings.workspace, preferences)
     return WriterAgent(OllamaWriter(model), store,
-                       deadline_seconds=int(getenv("WRITER_DEADLINE_SECONDS", "160")))
+                       deadline_seconds=int(getenv("WRITER_DEADLINE_SECONDS", "360")))
