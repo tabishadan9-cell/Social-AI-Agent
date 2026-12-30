@@ -57,6 +57,41 @@ def register(client):
     return response.json()["account"]
 
 
+def test_rejected_writer_preview_cannot_be_approved_or_scheduled(tmp_path):
+    from app.agents.writer import DraftNeedsReview
+
+    url = os.getenv("APP_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set APP_TEST_DATABASE_URL to an isolated PostgreSQL database.")
+
+    def rejected(ctx):
+        result = writer(ctx)
+        result.content.plan = result.content.plan.model_copy(update={"platform": "linkedin"})
+        raise DraftNeedsReview(result, ["Verify the claim."])
+
+    def factory(user, state, stack):
+        uri = make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
+        return Supervisor({Stage.RESEARCH: lambda ctx: ResearchOutput(findings=["Evidence"]),
+                           Stage.WRITING: rejected}, checkpoint_url=uri, checkpoint_owner=str(user))
+
+    app = create_app(database_url=url, workflow_factory=factory, media_root=tmp_path)
+    with TestClient(app) as client:
+        register(client)
+        profile = {"id":"profile","platform":"LinkedIn","enabled":True,"username":"test","displayName":"Test",
+                   "permissions":{"post":True,"schedule":True,"analytics":True}}
+        assert client.patch("/api/v1/workspace",json={"version":0,"accounts":[profile]}).status_code == 200
+        rule = client.post("/api/v1/automation/rules",json=config().model_dump()).json()["id"]
+        assert client.post(f"/api/v1/automation/rules/{rule}/activate").status_code == 200
+        run = UUID(client.post(f"/api/v1/automation/rules/{rule}/trigger").json()["id"])
+        execute_occurrence(app.state.workspace.engine, run, factory, tmp_path, tmp_path)
+        post, = client.get("/api/v1/workspace").json()["posts"]
+        assert post["status"] == "Draft" and post["approval"] == "Pending" and not post["reviewPassed"]
+        assert client.post(f"/api/v1/workspace/posts/{post['id']}/approve").status_code == 409
+        assert client.get("/api/v1/scheduling").json()["entries"] == []
+        assert client.get(f"/api/v1/workflows/{run}").json()["status"] == "needs_human_review"
+        assert client.post(f"/api/v1/automation/rules/{rule}/pause").status_code == 200
+
+
 def test_recurring_run_approval_duplicate_and_websocket(tmp_path, monkeypatch):
     url = os.getenv("APP_TEST_DATABASE_URL")
     if not url:

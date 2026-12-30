@@ -278,6 +278,10 @@ class WorkflowJobs:
             state = workspace.state
             automation = occurrence_config(connection, user, result.id)
             awaiting_approval = False
+            preview = bool(batch and writing.status == "failed")
+            if preview and (not automation or automation.mode != "manual"):
+                batch = None
+                preview = False
             if batch:
                 updated = []
                 library = list(state["assets"])
@@ -323,6 +327,9 @@ class WorkflowJobs:
                 ))
             if not automation or automation.memory:
                 record_proposals(connection, result.id, result.model_dump(mode="json"))
+            if preview:
+                result.status = "needs_human_review"
+                result.termination_reason = writing.detail
             status = "awaiting_approval" if awaiting_approval else result.status
             needs_schedule = automation is not None and status == "succeeded" and not any(
                 post.get("workflowId") == str(result.id) and post["status"] == "Scheduled" for post in state["posts"])

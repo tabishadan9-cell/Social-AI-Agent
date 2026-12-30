@@ -203,4 +203,4 @@ def update_from_job(conn, run, status, detail=None):
     if target and conn.execute(update(occurrences).where(occurrences.c.id == run,
             occurrences.c.status != "cancelled").values(status=target, error=detail if target=="failed" else None,
             finished_at=datetime.now(UTC) if target in {"completed","failed","cancelled"} else None)).rowcount:
-        add_event(conn, run, target, detail if target=="failed" else None)
+        add_event(conn, run, target, detail if status in {"failed", "needs_human_review"} else None)

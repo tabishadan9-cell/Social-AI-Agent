@@ -120,6 +120,21 @@ def test_invalid_drafts_never_save(failure):
     assert not store.saved
 
 
+def test_audit_rejection_keeps_only_a_nonpublishable_preview():
+    from app.agents.writer import DraftNeedsReview
+
+    model, store = Model(), Store()
+    model.audit_issues = ["Check the source."]
+    with pytest.raises(DraftNeedsReview) as error:
+        WriterAgent(model, store, attempts=1)(context())
+    assert error.value.preview.content.drafts[0].status == "draft"
+    assert not store.saved
+    model.mutate = lambda post: post.update(body="Password: example-secret-value")
+    with pytest.raises(InvalidDraft):
+        WriterAgent(model, store, attempts=1)(context())
+    assert not store.saved
+
+
 def test_writer_constrains_model_to_available_slots_and_evidence():
     class LocalModel:
         def with_structured_output(self, schema, **kwargs):

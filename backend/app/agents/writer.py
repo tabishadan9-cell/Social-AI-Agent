@@ -23,11 +23,19 @@ DRAFT_BUDGETS = {"linkedin": 3000, "facebook": 5000, "instagram": 2200, "x": 280
 HASHTAG_BUDGETS = {"linkedin": 5, "facebook": 4, "instagram": 5, "x": 2}
 
 
-class DuplicateDraft(Exception):
+class InvalidDraft(AgentOutputRejected):
     pass
 
 
-class InvalidDraft(AgentOutputRejected):
+class DraftNeedsReview(InvalidDraft):
+    """A structurally valid preview was rejected by the content audit."""
+
+    def __init__(self, preview: WritingOutput, issues: list[str]):
+        super().__init__("Draft needs revision before approval. " + issues[0][:240])
+        self.preview = preview
+
+
+class DuplicateDraft(Exception):
     pass
 
 
@@ -163,6 +171,8 @@ class WriterState(TypedDict):
     attempts: int
     issues: list[str]
     batch: WritingBatch | None
+    preview: WritingBatch | None
+    audit_issues: list[str]
     deadline: float
 
 
@@ -225,10 +235,18 @@ class WriterAgent:
                        hashtag_limit=HASHTAG_BUDGETS[plan.platform])
         state = self.graph.invoke({
             "context": context, "payload": payload, "plan": plan, "candidates": None,
-            "attempts": 0, "issues": [], "batch": None, "deadline": monotonic() + self.deadline_seconds,
+            "attempts": 0, "issues": [], "batch": None, "preview": None, "audit_issues": [],
+            "deadline": monotonic() + self.deadline_seconds,
         }, config={"recursion_limit": self.max_attempts * 2 + 3})
         batch = state["batch"]
         if batch is None:
+            preview = state["preview"]
+            if preview:
+                first = preview.drafts[0]
+                raise DraftNeedsReview(
+                    WritingOutput(title=first.title, body=first.publish_text, content=preview),
+                    state["audit_issues"],
+                )
             if monotonic() >= state["deadline"]:
                 raise InvalidDraft("The writing deadline elapsed before a draft passed validation.")
             raise InvalidDraft("No draft passed the Writer's checks within its attempt limit.")
@@ -267,7 +285,11 @@ class WriterAgent:
                 raise InvalidDraft("The audit must cover all draft slots.")
             issues = [f"Draft {item.topic_number}/{item.variation}: {issue}" for item in audit.posts for issue in item.issues]
             if issues:
-                return {"issues": issues[:20]}
+                from app.agents.review_checks import CREDENTIAL
+
+                if any(CREDENTIAL.search(post.publish_text) or CREDENTIAL.search(post.title) for post in drafts):
+                    return {"issues": ["Remove private credentials from the draft."], "preview": None}
+                return {"issues": issues[:20], "preview": batch, "audit_issues": issues[:20]}
             if monotonic() >= state["deadline"]:
                 return {"issues": ["The writing deadline elapsed before saving."]}
             self.store.save(batch)

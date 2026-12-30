@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.agents.specialist import AgentContext, AgentOutputRejected, RetryableAgentError, Specialist, SpecialistUnavailable
 from app.agents.supervisor_planning import OBJECTIVES, build_plan
+from app.agents.writer import DraftNeedsReview
 from app.schemas.images import ImageOutput
 from app.schemas.supervisor import (
     OUTPUT_TYPES,
@@ -343,6 +344,11 @@ class Supervisor:
             return record(Attempt(number=attempt, status="failed", detail="A required specialist service is unavailable."), "blocked")
         except RetryableAgentError:
             return fail("The specialist reported a transient failure.", retryable=True)
+        except DraftNeedsReview as error:
+            if stage == Stage.WRITING and state.get("approval_required"):
+                # This output is for inspection only. Failed dependencies block Review and Scheduling.
+                return record(Attempt(number=attempt, status="failed", detail=str(error)), "failed", error.preview)
+            return fail(str(error), retryable=False)
         except AgentOutputRejected as error:
             return fail(str(error), retryable=False)
         except ValidationError:
