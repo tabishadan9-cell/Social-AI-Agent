@@ -30,28 +30,29 @@ def test_assessment_limits_source_ids_to_pages_with_evidence():
             return {
                 "topic": "Evaluation", "angle": "Reproducibility",
                 "findings": [
-                    {"claim": QUOTE, "evidence_id": "S1.1", "credibility": "primary",
+                    {"evidence_id": "S1.2", "credibility": "primary",
                      "reason": "Documentation", "requirement_ids": []},
-                    {"claim": QUOTE, "evidence_id": "S2.1", "credibility": "primary",
+                    {"evidence_id": "S2.1", "credibility": "primary",
                      "reason": "Unknown excerpt", "requirement_ids": []},
-                    {"claim": QUOTE, "evidence_id": "S3.1", "credibility": "reject",
+                    {"evidence_id": "S3.1", "credibility": "reject",
                      "reason": "Unreliable", "requirement_ids": []},
                 ],
             }
 
     model = Model()
     result = OllamaReasoner(model).assess({"pages": [
-        {"id": "S1", "excerpt": QUOTE},
+        {"id": "S1", "excerpt": "New users can build for free through 12/31. " + QUOTE},
         {"id": "S2", "excerpt": "Too short."},
         {"id": "S3", "excerpt": QUOTE},
         {"id": "S4", "excerpt": QUOTE, "publisher": "example.org"},
         {"id": "S5", "excerpt": QUOTE, "publisher": "example.org"},
     ]})
     assert model.schema["$defs"]["IndexedFinding"]["properties"]["evidence_id"]["enum"] == [
-        "S1.1", "S3.1", "S4.1"]
+        "S1.2", "S3.1", "S4.1"]
     assert [source.id for source in result.sources] == ["S1", "S3"]
     assert len(result.findings) == 1
     assert result.findings[0].evidence[0].source_id == "S1"
+    assert result.findings[0].claim == result.findings[0].evidence[0].quote == QUOTE
 
 
 class Search:
