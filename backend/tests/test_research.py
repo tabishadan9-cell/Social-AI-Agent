@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime
 import os
 from uuid import uuid4
@@ -93,6 +94,48 @@ class Store:
 
     def save(self, report):
         self.reports.append(report)
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_single_publisher_assessment_checks_other_retrieved_pages(valid):
+    class OnePublisher(Reasoner):
+        def assess(self, payload):
+            if payload["previous_findings"]:
+                assert [page["publisher"] for page in payload["pages"]] == ["example.org"]
+                self.fake_quote = not valid
+            return super().assess({**payload, "pages": payload["pages"][:1]})
+
+    search = Search()
+    search.search = lambda query: HITS
+    store = Store()
+    agent = ResearchAgent(search, Extractor(), OnePublisher(), store, rounds=1)
+    Supervisor({Stage.RESEARCH: agent}).run(WorkflowRequest(goal="Research workflow evaluation"))
+    report = store.reports[0]
+    assert report.status == ("sufficient" if valid else "insufficient")
+    assert [source.publisher_domain for source in report.sources] == (
+        ["example.com", "example.org"] if valid else ["example.com"])
+    assert report.topics[0].finding_numbers == ([1, 2] if valid else [1])
+
+
+def test_full_first_search_can_still_collect_an_independent_publisher():
+    class ManyPages(Extractor):
+        def extract(self, hit):
+            page = super().extract(hit)
+            return replace(page, publisher="example.com", digest=hit.url) if hit != HITS[1] else page
+
+    search = Search()
+    first = [Hit(f"https://example.com/{i}", "Documentation") for i in range(8)]
+    search.search = lambda query: first if query.endswith("0") else [HITS[1]]
+    store = Store()
+    class LimitedReasoner(Reasoner):
+        def assess(self, payload):
+            pages = {page["publisher"]: page for page in payload["pages"]}
+            return super().assess({**payload, "pages": list(pages.values())})
+
+    agent = ResearchAgent(search, ManyPages(), LimitedReasoner(), store, rounds=2)
+    Supervisor({Stage.RESEARCH: agent}).run(WorkflowRequest(goal="Research workflow evaluation"))
+    assert store.reports[0].status == "sufficient"
+    assert store.reports[0].rounds == 2
 
 
 def test_research_iterates_saves_and_hands_citations_to_writer():

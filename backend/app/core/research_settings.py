@@ -12,5 +12,5 @@ class ResearchSettings(BaseSettings):
     searxng_url: HttpUrl = HttpUrl("http://127.0.0.1:8888")
     model: str = DEFAULT_OLLAMA_MODEL
     rounds: int = Field(default=3, ge=1, le=4)
-    deadline_seconds: int = Field(default=150, ge=30, le=600)
+    deadline_seconds: int = Field(default=330, ge=30, le=600)
     excerpt_chars: int = Field(default=6000, ge=500, le=6000)
