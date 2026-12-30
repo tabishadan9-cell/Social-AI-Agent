@@ -151,6 +151,10 @@ def test_recurring_run_approval_duplicate_and_websocket(tmp_path, monkeypatch):
         assert stages == ["research","writing","review"]
         result = client.get(f"/api/v1/automation/runs/{run}").json()
         assert result["run"]["status"] == "waiting_for_approval", result
+        removal = "/api/v1/automation/history/removals"
+        assert client.post(removal, json={"kind": "run", "run_id": str(run)}).status_code == 409
+        assert client.post(removal, json={"kind": "all"}).status_code == 200
+        assert client.get(f"/api/v1/automation/runs/{run}").status_code == 200
         assert client.get("/api/v1/scheduling").json()["entries"] == []
         posts = client.get("/api/v1/workspace").json()["posts"]
         assert len(posts) == 1
@@ -203,6 +207,18 @@ def test_recurring_run_approval_duplicate_and_websocket(tmp_path, monkeypatch):
         assert measured["automation_name"] == "Engineering posts"
         assert any(item["workflow_id"] == str(auto_run)
                    for item in client.get("/api/v1/knowledge/workflow-proposals").json())
+        removal = "/api/v1/automation/history/removals"
+        assert client.post(removal, json={"kind": "run", "run_id": str(run)}).json()["removed"] == 1
+        assert client.get(f"/api/v1/automation/runs/{run}").status_code == 404
+        assert client.get(f"/api/v1/workflows/{run}").json()["status"] == "succeeded"
+        assert client.post(removal, json={"kind": "delivery", "post_id": post["id"],
+                                         "account_id": "profile"}).json()["removed"] == 1
+        assert not client.get("/api/v1/publishing?history=true").json()["deliveries"]
+        assert client.get("/api/v1/publishing").json()["deliveries"][0]["status"] == "published"
+        assert client.post(removal, json={"kind": "all"}).status_code == 200
+        assert not client.get("/api/v1/automation").json()["runs"]
+        assert client.post(removal, json={"kind": "all"}).json()["removed"] == 0
+        assert len(client.get("/api/v1/scheduling").json()["entries"]) == 2
         assert client.put("/api/v1/automation/publishing",json={"enabled":False}).status_code == 200
         assert client.post(f"/api/v1/automation/rules/{identifier}/pause").json()["enabled"] is False
         register(client)

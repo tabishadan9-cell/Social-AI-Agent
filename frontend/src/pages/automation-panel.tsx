@@ -40,7 +40,15 @@ function useAutomation() {
   return {state,error,setError,refresh};
 }
 
-export function AutomationPanel({view}:{view:"rules"|"history"|"dashboard"|"calendar"|"settings"}){
+export type HistoryRemoval =
+  | {kind:"all"}
+  | {kind:"run"; run_id:string}
+  | {kind:"delivery"; post_id:string; account_id:string};
+
+export function AutomationPanel({view, onRemove}:{
+  view:"rules"|"history"|"calendar"|"settings";
+  onRemove?:(request:HistoryRemoval)=>void;
+}){
   const {state,error,setError,refresh}=useAutomation();
   const [editing,setEditing]=useState<Rule|"new"|null>(null);
   const [busy,setBusy]=useState(false);
@@ -86,7 +94,6 @@ export function AutomationPanel({view}:{view:"rules"|"history"|"dashboard"|"cale
   const upcoming=[...active].filter(rule=>rule.next_at).sort((a,b)=>a.next_at!.localeCompare(b.next_at!));
   const alerts=state?.runs.filter(run=>["waiting_for_approval","failed"].includes(run.status))??[];
   const running=state?.runs.filter(run=>run.status==="running")??[];
-  if(view==="dashboard" && !active.length && !alerts.length && !running.length) return null;
   if(view==="calendar" && !upcoming.length) return null;
 
   return <section className="dash-panel automation-panel" aria-label="Automation">
@@ -115,8 +122,11 @@ export function AutomationPanel({view}:{view:"rules"|"history"|"dashboard"|"cale
         <button className="dash-primary" disabled={busy}>Save automation defaults</button>
       </form>
     </>}
-    {view==="dashboard" && <p>{active.length} active · {running.length} running · {alerts.length} need attention</p>}
-    {(view==="dashboard"||view==="calendar") && upcoming.length>0 && <ul>{upcoming.slice(0,5).map(rule=><li key={rule.id}>
+    {view==="history" && state && <div className="history-toolbar">
+      <p>{active.length} active · {running.length} running · {alerts.length} need attention</p>
+      <button className="history-delete" onClick={()=>onRemove?.({kind:"all"})}>Clear history</button>
+    </div>}
+    {(view==="history"||view==="calendar") && upcoming.length>0 && <ul>{upcoming.slice(0,5).map(rule=><li key={rule.id}>
       {rule.config.name} · <time dateTime={rule.next_at!}>{display(rule.next_at!,rule.config.timezone)}</time> · {rule.config.timezone}
     </li>)}</ul>}
     {view==="rules" && <>
@@ -166,13 +176,13 @@ export function AutomationPanel({view}:{view:"rules"|"history"|"dashboard"|"cale
         </div>
       </li>)}</ul>
     </>}
-    {view==="history" && state && !state.runs.length && <p>No automation runs yet.</p>}
-    {(view==="history"||view==="dashboard") && <ul>{(view==="history"?state?.runs??[]:alerts.slice(0,5)).map(run=><li key={run.id}>
+    {view==="history" && state && !state.runs.length && <p>No runs in history.</p>}
+    {view==="history" && <ul>{state?.runs.map(run=><li key={run.id}>
       <strong>{ruleNames.get(run.rule_id)?.config.name??"Automation"}</strong> · {run.status.replaceAll("_"," ")}
       {run.progress?.stage&&<> · {run.progress.stage}</>}
       {run.error&&<p>{run.error}</p>}
-      {view==="history" && <p><time dateTime={run.due_at}>{display(run.due_at,ruleNames.get(run.rule_id)?.config.timezone)}</time></p>}
-      {view==="history"&&<div className="dash-modal__buttons">
+      <p><time dateTime={run.due_at}>{display(run.due_at,ruleNames.get(run.rule_id)?.config.timezone)}</time></p>
+      <div className="dash-modal__buttons">
         <button className="dash-text-button" onClick={()=>void act(async()=>setHistory(await request("/automation/runs/"+run.id)),"Activity loaded.")}>Activity</button>
         {["pending","running","waiting_for_approval"].includes(run.status)&&<button className="dash-text-button" disabled={busy} onClick={()=>void act(()=>send("/automation/runs/"+run.id+"/cancel",{}),"Run cancelled.")}>Cancel run</button>}
         {run.status==="waiting_for_approval"&&<><a href="/dashboard/studio">Review drafts</a>
@@ -180,7 +190,10 @@ export function AutomationPanel({view}:{view:"rules"|"history"|"dashboard"|"cale
           <button className="dash-text-button" onClick={()=>{setRevision(run.id);setFeedback("");}}>Request revision</button>
         </>}
         {run.status==="failed"&&<button className="dash-text-button" disabled={busy} onClick={()=>void act(()=>send("/automation/runs/"+run.id+"/retry",{}),"Retry queued.")}>Retry</button>}
-      </div>}
+        {["completed","cancelled","failed"].includes(run.status) && <button className="history-delete"
+          aria-label={"Delete run from " + display(run.due_at)} disabled={busy}
+          onClick={()=>onRemove?.({kind:"run",run_id:run.id})}>Delete</button>}
+      </div>
     </li>)}</ul>}
     {revision&&<form className="dash-form" onSubmit={event=>{event.preventDefault();void act(async()=>{
         await send("/automation/runs/"+revision+"/revise",{feedback});setRevision(null);

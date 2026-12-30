@@ -37,6 +37,13 @@ workspaces = Table(
     Column("version", Integer, nullable=False),
     Column("state", JSONB, nullable=False),
 )
+history_removals = Table(
+    "app_history_removals", metadata,
+    Column("user_id", ForeignKey(users.c.id, ondelete="CASCADE"), primary_key=True),
+    Column("kind", String(12), primary_key=True),
+    Column("item_id", String(100), primary_key=True),
+    Column("account_id", String(100), primary_key=True),
+)
 jobs = Table(
     "app_workflow_jobs", metadata,
     Column("id", Uuid, primary_key=True),

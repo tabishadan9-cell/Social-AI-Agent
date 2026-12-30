@@ -16,7 +16,7 @@ import httpx
 from app.integrations.publishing import ADAPTERS
 
 from app.api.workspace import require_user, store
-from app.database.workspace import WorkspaceStore, media, workspaces
+from app.database.workspace import WorkspaceStore, history_removals, media, workspaces
 from app.services.publishing import cipher, connections, deliveries, finish, load_token, store_connection
 from app.services.scheduling import entries
 
@@ -24,10 +24,16 @@ router = APIRouter(prefix="/api/v1/publishing", tags=["publishing"])
 
 
 @router.get("")
-def results(user: UUID = Depends(require_user), database: WorkspaceStore = Depends(store)):
+def results(history: bool = False, user: UUID = Depends(require_user), database: WorkspaceStore = Depends(store)):
+    query = select(deliveries).where(deliveries.c.user_id == user)
+    if history:
+        query = query.where(~select(history_removals.c.item_id).where(
+            history_removals.c.user_id == user, history_removals.c.kind == "delivery",
+            history_removals.c.item_id == deliveries.c.post_id,
+            history_removals.c.account_id == deliveries.c.account_id,
+        ).exists())
     with database.engine.connect() as connection:
-        rows = connection.execute(select(deliveries).where(deliveries.c.user_id == user)
-                                  .order_by(deliveries.c.updated_at.desc()).limit(250)).mappings()
+        rows = connection.execute(query.order_by(deliveries.c.updated_at.desc()).limit(250)).mappings()
         linked = connection.scalars(select(connections.c.account_id).where(connections.c.user_id == user)).all()
         return {"deliveries": [dict(row) for row in rows], "connected_profiles": linked}
 

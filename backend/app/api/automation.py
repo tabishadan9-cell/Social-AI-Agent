@@ -8,15 +8,68 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
-from sqlalchemy import insert, select, update
+from sqlalchemy import String, cast, insert, literal, select, update
+from sqlalchemy.dialects.postgresql import insert as upsert
 from starlette.concurrency import run_in_threadpool
 
 from app.api.workspace import COOKIE, require_user, store
-from app.database.workspace import WorkspaceStore, jobs, workspaces
+from app.database.workspace import WorkspaceStore, history_removals, jobs, workspaces
+from app.services.publishing import deliveries
 from app.services.automation import (RuleConfig, add_event, anchor_for, events, next_time, occurrences,
                                      register_occurrence, rules, validate_rule)
 
 router = APIRouter(prefix="/api/v1/automation", tags=["automation"])
+
+
+def visible_run():
+    return ~select(history_removals.c.item_id).where(
+        history_removals.c.user_id == occurrences.c.user_id,
+        history_removals.c.kind == "run",
+        history_removals.c.item_id == cast(occurrences.c.id, String),
+    ).exists()
+
+
+class HistoryRemoval(BaseModel):
+    kind: Literal["all", "run", "delivery"]
+    run_id: UUID | None = None
+    post_id: str | None = Field(default=None, min_length=1, max_length=100)
+    account_id: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+@router.post("/history/removals")
+def remove_history(body: HistoryRemoval, user: UUID = Depends(require_user),
+                   database: WorkspaceStore = Depends(store)):
+    """Remove finished entries from History while retaining approval and delivery records."""
+    if body.kind == "run" and not body.run_id:
+        raise HTTPException(422, "Select a run.")
+    if body.kind == "delivery" and not (body.post_id and body.account_id):
+        raise HTTPException(422, "Select a publishing entry.")
+    selections = []
+    if body.kind in {"all", "run"}:
+        runs = select(occurrences.c.user_id, literal("run"), cast(occurrences.c.id, String), literal("")).where(
+            occurrences.c.user_id == user, occurrences.c.status.in_(("completed", "cancelled", "failed")),
+        )
+        if body.kind == "run":
+            runs = runs.where(occurrences.c.id == body.run_id)
+        selections.append(runs)
+    if body.kind in {"all", "delivery"}:
+        results = select(deliveries.c.user_id, literal("delivery"), deliveries.c.post_id, deliveries.c.account_id).where(
+            deliveries.c.user_id == user, deliveries.c.status.in_(("published", "failed")),
+        )
+        if body.kind == "delivery":
+            results = results.where(deliveries.c.post_id == body.post_id, deliveries.c.account_id == body.account_id)
+        selections.append(results)
+    with database.engine.begin() as conn:
+        conn.execute(select(workspaces.c.user_id).where(workspaces.c.user_id == user).with_for_update())
+        count = 0
+        for selection in selections:
+            statement = upsert(history_removals).from_select(
+                ["user_id", "kind", "item_id", "account_id"], selection,
+            ).on_conflict_do_nothing().returning(history_removals.c.item_id)
+            count += len(conn.scalars(statement).all())
+        if not count and body.kind != "all":
+            raise HTTPException(409, "This entry is unavailable or still in progress.")
+    return {"removed": count}
 
 
 def snapshot(database, user):
@@ -27,7 +80,7 @@ def snapshot(database, user):
             occurrences.c.id, occurrences.c.rule_id, occurrences.c.due_at, occurrences.c.status,
             occurrences.c.started_at, occurrences.c.finished_at, occurrences.c.attempts, occurrences.c.error,
             jobs.c.progress, jobs.c.status.label("workflow_status"),
-        ).outerjoin(jobs, jobs.c.id == occurrences.c.id).where(occurrences.c.user_id == user)
+        ).outerjoin(jobs, jobs.c.id == occurrences.c.id).where(occurrences.c.user_id == user, visible_run())
           .order_by(occurrences.c.due_at.desc()).limit(40)).mappings()]
         state = conn.scalar(select(workspaces.c.state).where(workspaces.c.user_id == user))
     return {"rules": configs, "runs": executions, "publishing_enabled": bool(state.get("automaticPublishing")),
@@ -126,7 +179,7 @@ def control_rule(rule_id: UUID, action: Literal["activate","pause","resume","tri
 def details(run_id: UUID, user: UUID = Depends(require_user), database: WorkspaceStore = Depends(store)):
     with database.engine.connect() as conn:
         row = conn.execute(select(occurrences).where(occurrences.c.id == run_id,
-                            occurrences.c.user_id == user)).mappings().one_or_none()
+                            occurrences.c.user_id == user, visible_run())).mappings().one_or_none()
         if row is None:
             raise HTTPException(404, "Automation run not found.")
         logs = [dict(item) for item in conn.execute(select(events).where(events.c.run_id == run_id)

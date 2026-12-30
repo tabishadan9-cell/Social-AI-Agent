@@ -1,4 +1,4 @@
-import { AutomationPanel } from './automation-panel';
+import { AutomationPanel, type HistoryRemoval } from './automation-panel';
 import { KnowledgeSettings } from "./knowledge-settings";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { errorText, platformSlug, send, startRun, waitForRun, type Brief, type User } from "@/services/api";
@@ -69,6 +69,17 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
   );
 }
 
+function PostImage({ post, detail = false }: { post: Post; detail?: boolean }) {
+  const images = post.composer?.media?.filter(item => item.kind === "image" && !item.id.startsWith("sample-")) ?? [];
+  const image = images.find(item => item.id === post.composer?.activeMedia) ?? images[0];
+  const [failedId, setFailedId] = useState<string>();
+  if (!image) return detail ? null : <Layers aria-hidden="true"/>;
+  if (failedId === image.id) return detail ? <p>Image unavailable</p> : <Layers aria-label="Image unavailable"/>;
+  return <img className={detail ? "post-detail-image" : "post-image"}
+    src={"/api/v1/media/" + encodeURIComponent(image.id)} alt={image.name}
+    onError={() => setFailedId(image.id)} />;
+}
+
 function Performance({ period, setPeriod, posts }: { period: Period; setPeriod: (value: Period) => void; posts:Post[] }) {
   const [active, setActive] = useState<number | null>(null);
   const gradient = useId();
@@ -135,6 +146,25 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
   const ruleEnabled = (action:RuleAction, fallback=false) => preferences.rules.find(rule=>rule.action===action)?.enabled ?? fallback;
   const auto = !preferences.paused && ruleEnabled("autonomous");
   const [editing, setEditing] = useState<Post | null>(null);
+  const [removal, setRemoval] = useState<HistoryRemoval | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+
+  async function deleteHistory() {
+    if (!removal || removing) return;
+    setRemoving(true);
+    try {
+      const {removed} = await send<{removed:number}>("/automation/history/removals", removal);
+      setHistoryVersion(value => value + 1);
+      setRemoval(null);
+      setFeedback(removed ? "History updated." : "No finished entries to delete.");
+    } catch (error) {
+      setFeedback(errorText(error));
+      setRemoval(null);
+    } finally {
+      setRemoving(false);
+    }
+  }
   const [search, setSearch] = useState("");
   const [filteredType, setFilteredType] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -282,8 +312,8 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
 
   function renderPosts(items: Post[], compact = false) {
     return <div className="post-list">{items.length === 0 && <p className="dash-empty">No posts to show.</p>}
-      {items.map((post, index) => <button key={post.id} className="post-row" onClick={() => editPost(post)}>
-        <span className={`post-thumb post-thumb--${index % 3}`}>{index % 3 === 0 ? <img src={robot} alt="" /> : index % 3 === 1 ? <Layers /> : <Sparkles />}</span>
+      {items.map(post => <button key={post.id} className="post-row" onClick={() => editPost(post)}>
+        <span className="post-thumb"><PostImage post={post}/></span>
         <span className="post-row__description"><strong>{post.title}</strong><small><PlatformIcon platform={post.platform} />{post.platform}{post.date && ` · ${new Date(post.date).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`}</small></span>
         <span className={`post-badge ${post.status === "Draft" ? "post-badge--draft" : ""}`}>{post.status}</span>
         <MoreHorizontal size={compact ? 13 : 17} />
@@ -343,8 +373,9 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
             <button className="dash-avatar" aria-label="Profile" onClick={() => showPanel("profile")}>{preferences.profile.avatar ? <img src={preferences.profile.avatar} alt=""/> : name.slice(0, 1).toUpperCase()}</button>
           </div>
         </header>
-        {creating ? <CreatePostPage key={composerDraft?.id ?? "new"} initialDraft={composerDraft} name={displayName} canUsePlatform={canUsePlatform} generateDraft={generateDraft} drafts={posts.filter(post => post.status === "Draft")} connections={connections} toggleConnection={toggleConnection} notify={setFeedback} onSave={upsertPost}/> : studio ? <ContentStudioPage version={workspace.state.version} remove={workspace.remove} posts={posts} assets={workspace.state.assets} saveAssets={items=>workspace.commit(()=>({assets:items})).then(()=>undefined)} generateDraft={generateDraft} approveDraft={async id=>{await send("/workspace/posts/"+id+"/approve");await workspace.refresh();}} upsert={upsertPost} openComposer={launchComposer} notify={setFeedback} search={studioSearch} defaults={preferences}/> : calendar ? <ContentCalendarPage refresh={workspace.refresh} canSchedule={platform => canUsePlatform(platform,"schedule")} posts={posts} savePosts={upsertPosts} openComposer={launchComposer} notify={setFeedback}/> : accounts ? <AccountsPage accounts={socialAccounts} posts={posts} save={saveAccount} remove={id => changeAccounts(items=>items.filter(item=>item.id!==id), "Account profile removed.")} toggle={item => saveAccount({ ...item, enabled: !item.enabled })}/> : agents ? <AiAgentsPage auto={auto} paused={preferences.paused} defaultTone={preferences.writing.tone} toggleAuto={toggleAuto} humanApproval={ruleEnabled("approvals",true)} toggleHumanApproval={()=>toggleRule("approvals")} posts={posts} refreshWorkspace={workspace.refresh} savedAgents={workspace.state.agentSettings} saveAgents={enabled=>workspace.commit(()=>({agentSettings:enabled})).then(()=>undefined)} openStudio={() => navigate("Content Studio")} openComposer={launchComposer} notify={setFeedback}/> : analytics ? <AnalyticsPage/> : settings ? <><SettingsPage preferences={preferences} account={account} accounts={socialAccounts} update={updatePreferences} saveAccount={saveAccount} openAccounts={() => navigate("Accounts")} signOut={logout} notify={setFeedback}/><KnowledgeSettings/><AutomationPanel view="settings"/><AutomationPanel view="rules"/></> : history ? <><AutomationPanel view="history"/><PublishingStatus titles={Object.fromEntries(posts.map(post => [post.id, post.title]))} refresh={workspace.refresh}/></> : view === "Dashboard" ? <>
-          <AutomationPanel view="dashboard"/><div className="stats-grid">{stats.map(({ icon: Icon, label, value, detail, color, target }) => <button className={`stat-card stat-card--${color}`} key={label} onClick={() => navigate(target)}><span className="stat-icon"><Icon/></span><span><small>{label}</small><strong>{value}</strong><em>{detail}</em></span></button>)}</div>
+        {creating ? <CreatePostPage key={composerDraft?.id ?? "new"} initialDraft={composerDraft} name={displayName} canUsePlatform={canUsePlatform} generateDraft={generateDraft} drafts={posts.filter(post => post.status === "Draft")} connections={connections} toggleConnection={toggleConnection} notify={setFeedback} onSave={upsertPost}/> : studio ? <ContentStudioPage version={workspace.state.version} remove={workspace.remove} posts={posts} assets={workspace.state.assets} saveAssets={items=>workspace.commit(()=>({assets:items})).then(()=>undefined)} generateDraft={generateDraft} approveDraft={async id=>{await send("/workspace/posts/"+id+"/approve");await workspace.refresh();}} upsert={upsertPost} openComposer={launchComposer} notify={setFeedback} search={studioSearch} defaults={preferences}/> : calendar ? <ContentCalendarPage refresh={workspace.refresh} canSchedule={platform => canUsePlatform(platform,"schedule")} posts={posts} savePosts={upsertPosts} openComposer={launchComposer} notify={setFeedback}/> : accounts ? <AccountsPage accounts={socialAccounts} posts={posts} save={saveAccount} remove={id => changeAccounts(items=>items.filter(item=>item.id!==id), "Account profile removed.")} toggle={item => saveAccount({ ...item, enabled: !item.enabled })}/> : agents ? <AiAgentsPage auto={auto} paused={preferences.paused} defaultTone={preferences.writing.tone} toggleAuto={toggleAuto} humanApproval={ruleEnabled("approvals",true)} toggleHumanApproval={()=>toggleRule("approvals")} posts={posts} refreshWorkspace={workspace.refresh} savedAgents={workspace.state.agentSettings} saveAgents={enabled=>workspace.commit(()=>({agentSettings:enabled})).then(()=>undefined)} openStudio={() => navigate("Content Studio")} openComposer={launchComposer} notify={setFeedback}/> : analytics ? <AnalyticsPage/> : settings ? <><SettingsPage preferences={preferences} account={account} accounts={socialAccounts} update={updatePreferences} saveAccount={saveAccount} openAccounts={() => navigate("Accounts")} signOut={logout} notify={setFeedback}/><KnowledgeSettings/><AutomationPanel view="settings"/><AutomationPanel view="rules"/></> : history ? <><AutomationPanel key={"runs-" + historyVersion} view="history" onRemove={setRemoval}/>
+          <PublishingStatus key={"deliveries-" + historyVersion} onRemove={setRemoval} titles={Object.fromEntries(posts.map(post => [post.id, post.title]))} refresh={workspace.refresh}/></> : view === "Dashboard" ? <>
+          <div className="stats-grid">{stats.map(({ icon: Icon, label, value, detail, color, target }) => <button className={`stat-card stat-card--${color}`} key={label} onClick={() => navigate(target)}><span className="stat-icon"><Icon/></span><span><small>{label}</small><strong>{value}</strong><em>{detail}</em></span></button>)}</div>
           <div className="dashboard-middle">{renderAssistant()}{performance}</div>
           <div className="dashboard-bottom">
             <section className="dash-panel scheduled-panel"><PanelHeading icon={CalendarDays} title="Scheduled Posts"><button className="dash-text-button" onClick={() => navigate("Calendar")}>View Calendar <ArrowRight size={12}/></button></PanelHeading>{renderPosts(scheduled.slice(0, 3), true)}</section>
@@ -357,8 +388,19 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
       <AmbientWave/>
     </div>
     {feedback && <div className="dash-toast" role="status">{feedback}<button onClick={() => setFeedback("")} aria-label="Dismiss notification"><X size={15}/></button></div>}
+    {history && removal && <Modal title={removal.kind === "all" ? "Clear history" : "Delete history entry"} close={() => setRemoval(null)}>
+      <p>{removal.kind === "all" ? "Remove all finished runs and publishing results from History?" : "Remove this entry from History?"}</p>
+      <p className="dash-empty">This only affects History. Posts, schedules, approvals and delivery records are kept.</p>
+      <div className="dash-modal__buttons">
+        <button className="dash-text-button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
+        <button className="dash-primary" disabled={removing} onClick={() => void deleteHistory()}>
+          {removing ? "Removing…" : removal.kind === "all" ? "Clear history" : "Delete entry"}
+        </button>
+      </div>
+    </Modal>}
     {panel === "post" && <Modal title={editing ? "Edit Post" : "Create Post"} close={() => setPanel(null)}><form className="dash-form" onSubmit={savePost}>
       <label>Title<input name="title" defaultValue={editing?.title} maxLength={120} required/></label>
+      {editing && <PostImage post={editing} detail/>}
       <label>Content<textarea name="body" defaultValue={editing?.body} rows={3}/></label>
       <label>Platform<select aria-label="Platform" name="platform" defaultValue={editing?.platform ?? "LinkedIn"}>{platforms.map(platform => <option key={platform}>{platform}</option>)}</select></label>
       <label>Publish date<input name="date" type="datetime-local" defaultValue={editing?.date} onInput={event => event.currentTarget.setCustomValidity("")}/></label>
