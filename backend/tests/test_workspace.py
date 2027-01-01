@@ -19,6 +19,35 @@ from app.schemas.supervisor import ResearchOutput, ReviewOutput, Stage
 from test_images import writer
 
 
+def test_workspace_rejects_invalid_media_and_duplicate_ids():
+    from pydantic import ValidationError
+
+    from app.api.workspace import WorkspacePatch
+
+    post = {"id": "test", "title": "Draft", "body": "Example", "platform": "Facebook",
+            "status": "Draft", "date": ""}
+    for patch in (
+        {"posts": [post, post]},
+        {"posts": [{**post, "composer": {"media": None}}]},
+        {"posts": [{**post, "composer": {"html": 1}}]},
+        {"assets": [{"id": []}]},
+    ):
+        with pytest.raises(ValidationError):
+            WorkspacePatch(version=0, **patch)
+
+
+def test_rescheduling_cannot_reuse_a_past_date_or_change_to_a_past_timezone():
+    from app.database.workspace import WorkspaceStore
+
+    post = {"id": "test", "status": "Scheduled", "platform": "Facebook",
+            "date": "2020-01-01T10:00", "timezone": "UTC"}
+    state = {"posts": [post], "accounts": [{"platform": "Facebook", "enabled": True,
+                                           "permissions": {"schedule": True}}]}
+    for previous in ({**post, "status": "Draft"}, {**post, "timezone": "Europe/London"}):
+        with pytest.raises(ValueError, match="future"):
+            WorkspaceStore._validate_post_changes({"posts": [previous]}, state)
+
+
 def test_saved_model_preferences_accept_the_previous_label():
     from app.api.workspace import ModelPrefs
 

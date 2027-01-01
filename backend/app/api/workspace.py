@@ -47,6 +47,24 @@ class PasswordChange(ApiBody):
     password: Password | None = None
 
 
+class MediaItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str = Field(min_length=1, max_length=64)
+    name: str = ""
+    kind: Literal["image", "video"] = "image"
+    size: int | None = Field(default=None, ge=0)
+    artwork: int | None = None
+
+
+class Composer(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    media: list[MediaItem] = Field(default_factory=list)
+    activeMedia: str = ""
+    html: str = ""
+    date: str = ""
+    time: str = ""
+
+
 class Post(ApiBody):
     id: str = Field(min_length=1, max_length=64)
     title: str = Field(min_length=1, max_length=500)
@@ -57,7 +75,7 @@ class Post(ApiBody):
     timezone: str | None = Field(default=None, max_length=80)
     approval: Literal["Pending", "Approved"] | None = None
     selectedPlatforms: list[Platform] | None = Field(default=None, max_length=4)
-    composer: dict | None = None
+    composer: Composer | None = None
     workflowId: UUID | None = None
     reviewPassed: bool | None = None
     reviewScore: int | None = Field(default=None, ge=0, le=100)
@@ -136,10 +154,17 @@ class WorkspacePatch(ApiBody):
     posts: list[Post] | None = Field(default=None, max_length=500)
     accounts: list[Account] | None = Field(default=None, max_length=100)
     preferences: Preferences | None = None
-    assets: list[dict] | None = Field(default=None, max_length=200)
+    assets: list[MediaItem] | None = Field(default=None, max_length=200)
     agentSettings: dict[str,bool] | None = None
     accountNotice: str | None = Field(default=None, max_length=300)
     unread: bool | None = None
+
+    @field_validator("posts", "accounts", "assets")
+    @classmethod
+    def unique_ids(cls, items):
+        if items and len({item.id for item in items}) != len(items):
+            raise ValueError("Each item must have a unique ID.")
+        return items
 
 
 def store(request: Request) -> WorkspaceStore:

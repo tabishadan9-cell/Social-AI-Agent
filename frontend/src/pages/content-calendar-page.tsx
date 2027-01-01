@@ -32,9 +32,9 @@ function CalendarDialog({title,close,children}:{title:string;close:()=>void;chil
 }
 
 function CalendarCover({post,index}:{post:Post;index:number}) {
-  const media=post.composer?.media.find(item=>item.kind==="image" && !item.id.startsWith("sample-"));
+  const media=post.composer?.media?.find(item=>item.kind==="image" && !item.id.startsWith("sample-"));
   if(media) return <span className="calendar-cover"><img src={"/api/v1/media/"+encodeURIComponent(media.id)} alt="" style={{width:"100%",height:"100%",objectFit:"cover"}}/></span>;
-  const artwork = post.composer?.media.find(media=>media.artwork!==undefined)?.artwork ?? sampleCovers[post.id] ?? index % 8;
+  const artwork = post.composer?.media?.find(media=>media.artwork!==undefined)?.artwork ?? sampleCovers[post.id] ?? index % 8;
   return <span className="calendar-cover" aria-hidden="true"><span className="calendar-cover-art" style={{backgroundImage:`url(${sheet})`,backgroundPosition:`${(artwork % 4)*100/3}% ${artwork < 4 ? 0 : 100}%`}}/></span>;
 }
 

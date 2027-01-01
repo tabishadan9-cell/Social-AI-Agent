@@ -111,7 +111,7 @@ function previewBody(html: string) {
 export function CreatePostPage({ name, drafts, connections, toggleConnection, onSave, notify, initialDraft, canUsePlatform, generateDraft }: {
   initialDraft?: Post; name: string; drafts: Post[]; connections: Record<Platform, boolean>; toggleConnection: (platform: Platform) => void;
   canUsePlatform: (platform: Platform, permission: "schedule" | "post") => boolean;
-  onSave: (post: Post) => Promise<void>; generateDraft:(topic:string,platform:string,options?:Brief["writing"])=>Promise<Post>; notify: (message: string) => void;
+  onSave: (post: Post) => Promise<Post>; generateDraft:(topic:string,platform:string,options?:Brief["writing"])=>Promise<Post>; notify: (message: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("Compose");
   const [tool, setTool] = useState<Tool | null>(null);
@@ -155,7 +155,7 @@ export function CreatePostPage({ name, drafts, connections, toggleConnection, on
   useEffect(() => { if (initialDraft) loadDraft(initialDraft); }, [initialDraft]);
 
   const image = media.find(item => item.id === activeMedia) ?? media.at(-1);
-  const [title, ...lines] = text.split("\n");
+  const [title, ...lines] = text.trim().split("\n");
   const body = lines.join("\n").trim();
   const formattedBody = previewBody(html);
   const useText = (nextHtml: string, nextText: string) => {
@@ -252,10 +252,20 @@ export function CreatePostPage({ name, drafts, connections, toggleConnection, on
     }
     const id = draftId ?? crypto.randomUUID();
     setSaving(true);
-    try { await onSave({ id, ...provenance, approval, title: title.trim().slice(0, 120), body: title.trim().length > 120 ? text.trim() : body, platform: selected[0] ?? target[0] ?? "LinkedIn", selectedPlatforms: status === "Draft" ? (target.length ? target : [preview]) : selected, date: status === "Scheduled" ? `${date}T${time}` : "", timezone: zone, status, composer: { html, media, activeMedia, poll, cta, date, time } });
-    setError("");
-    setDraftId(id);
-    notify(status === "Draft" ? "Draft saved." : "Post scheduled.");
+    try {
+      const saved = await onSave({
+        id, ...provenance, approval, title: title.trim().slice(0, 120),
+        body: title.trim().length > 120 ? text.trim() : body,
+        platform: selected[0] ?? target[0] ?? "LinkedIn",
+        selectedPlatforms: status === "Draft" ? (target.length ? target : [preview]) : selected,
+        date: status === "Scheduled" ? `${date}T${time}` : "", timezone: zone, status,
+        composer: { html, media, activeMedia, poll, cta, date, time },
+      });
+      setError("");
+      setDraftId(saved.id);
+      setApproval(saved.approval);
+      setProvenance({workflowId:saved.workflowId, reviewScore:saved.reviewScore, reviewPassed:saved.reviewPassed});
+      notify(status === "Draft" ? "Draft saved." : "Post scheduled.");
     } catch(failure){setError(errorText(failure));} finally {setSaving(false);}
   }
   function loadDraft(post: Post) {
@@ -264,11 +274,10 @@ export function CreatePostPage({ name, drafts, connections, toggleConnection, on
     setDraftId(post.id); setApproval(post.approval); setTarget(post.selectedPlatforms ?? [post.platform]); setPreview(post.platform);
     setMedia(draft?.media ?? []); setActiveMedia(draft?.activeMedia ?? "");
     setPoll(draft?.poll); setCta(draft?.cta); setZone(post.timezone ?? "Asia/Karachi");
-    const savedDate = draft?.date || post.date.slice(0, 10);
-    const savedTime = draft?.time || post.date.slice(11, 16);
-    if (savedDate) setDate(savedDate);
-    if (savedTime) setTime(savedTime);
-    useText(draft?.html ? cleanHtml(draft.html) : htmlFor(post.title, post.body), post.title + "\n" + post.body);
+    setDate(post.date.slice(0, 10) || draft?.date || todayPlus(1));
+    setTime(post.date.slice(11, 16) || draft?.time || "10:00");
+    const content = post.body.startsWith(post.title) ? post.body : [post.title, post.body].filter(Boolean).join("\n");
+    useText(draft?.html ? cleanHtml(draft.html) : htmlFor(post.title, post.body), content);
     setTab("Compose");
   }
   function submitTool(event: FormEvent<HTMLFormElement>) {

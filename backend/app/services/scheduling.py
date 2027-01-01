@@ -59,10 +59,11 @@ def approved(post: dict) -> bool:
 
 def slot_rows(state: dict, exclude: str = "") -> list[tuple[str, datetime]]:
     rows = []
+    default_zone = preferences_for(state)["timezone"]
     for post in state["posts"]:
         if post["id"] == exclude or post["status"] != "Scheduled":
             continue
-        when = local_time(post["date"], post.get("timezone") or "Asia/Karachi")
+        when = local_time(post["date"], post.get("timezone") or default_zone)
         try:
             rows.extend((account["id"], when) for account in targets(post, state))
         except ValueError:

@@ -17,7 +17,7 @@ def build_writer_agent(settings: WriterSettings, stack: ExitStack, *, preference
     stack.callback(engine.dispose)
     model = ChatOllama(
         model=settings.model, base_url=str(settings.ollama_url), temperature=.35,
-        num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "32768")),
+        num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "4096")),
         num_predict=int(getenv("WRITER_OLLAMA_OUTPUT_TOKENS", "9000")), reasoning=False,
         client_kwargs={"timeout": int(getenv("SOCIALAGENT_OLLAMA_TIMEOUT", "70")), "trust_env": False},
     )

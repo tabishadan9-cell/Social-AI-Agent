@@ -204,13 +204,16 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
     setCreating(true);
   }
   async function upsertPosts(items: Post[]) {
-    await workspace.commit(current=>{
+    return workspace.commit(current=>{
       const byId = new Map(current.posts.map(post=>[post.id,post]));
       items.forEach(post=>byId.set(post.id,post));
       return {posts:[...byId.values()],unread:true};
     });
   }
-  function upsertPost(post: Post) { return upsertPosts([post]); }
+  async function upsertPost(post: Post) {
+    const saved = await upsertPosts([post]);
+    return saved.posts.find(item => item.id === post.id)!;
+  }
   function removePost(id:string) {
     void workspace.commit(current=>({posts:current.posts.filter(post=>post.id!==id)}))
       .then(()=>{setPanel(null);setFeedback("Post removed.");}).catch(error=>setFeedback(errorText(error)));
@@ -232,6 +235,7 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
     const title = String(values.get("title")).trim();
     if (!title) return;
     const post: Post = { ...editing, id: editing?.id ?? crypto.randomUUID(), title, body: String(values.get("body")).trim(), platform: values.get("platform") as Platform, date: String(values.get("date")), status: values.get("status") as Post["status"] };
+    if (editing && post.platform !== editing.platform) post.selectedPlatforms = [post.platform];
     if (post.status !== "Draft" && (post.approval === "Pending" || !canUsePlatform(post.platform,post.status === "Scheduled" ? "schedule" : "post"))) {
       setFeedback(post.approval === "Pending" ? "Approve this draft in Content Studio first." : "This platform is missing the requested account permission."); return;
     }
@@ -242,7 +246,7 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
     }
     if (post.composer && editing && (post.title !== editing.title || post.body !== editing.body || post.date !== editing.date)) {
       const [date, time] = post.date.split("T");
-      post.composer = { ...post.composer, html: "", date: date || post.composer.date, time: time?.slice(0, 5) || post.composer.time };
+      post.composer = { ...post.composer, html: post.title === editing.title && post.body === editing.body ? post.composer.html : "", date: date || post.composer.date, time: time?.slice(0, 5) || post.composer.time };
     }
     try {
       await upsertPost(post);
@@ -373,7 +377,7 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
             <button className="dash-avatar" aria-label="Profile" onClick={() => showPanel("profile")}>{preferences.profile.avatar ? <img src={preferences.profile.avatar} alt=""/> : name.slice(0, 1).toUpperCase()}</button>
           </div>
         </header>
-        {creating ? <CreatePostPage key={composerDraft?.id ?? "new"} initialDraft={composerDraft} name={displayName} canUsePlatform={canUsePlatform} generateDraft={generateDraft} drafts={posts.filter(post => post.status === "Draft")} connections={connections} toggleConnection={toggleConnection} notify={setFeedback} onSave={upsertPost}/> : studio ? <ContentStudioPage version={workspace.state.version} remove={workspace.remove} posts={posts} assets={workspace.state.assets} saveAssets={items=>workspace.commit(()=>({assets:items})).then(()=>undefined)} generateDraft={generateDraft} approveDraft={async id=>{await send("/workspace/posts/"+id+"/approve");await workspace.refresh();}} upsert={upsertPost} openComposer={launchComposer} notify={setFeedback} search={studioSearch} defaults={preferences}/> : calendar ? <ContentCalendarPage refresh={workspace.refresh} canSchedule={platform => canUsePlatform(platform,"schedule")} posts={posts} savePosts={upsertPosts} openComposer={launchComposer} notify={setFeedback}/> : accounts ? <AccountsPage accounts={socialAccounts} posts={posts} save={saveAccount} remove={id => changeAccounts(items=>items.filter(item=>item.id!==id), "Account profile removed.")} toggle={item => saveAccount({ ...item, enabled: !item.enabled })}/> : agents ? <AiAgentsPage auto={auto} paused={preferences.paused} defaultTone={preferences.writing.tone} toggleAuto={toggleAuto} humanApproval={ruleEnabled("approvals",true)} toggleHumanApproval={()=>toggleRule("approvals")} posts={posts} refreshWorkspace={workspace.refresh} savedAgents={workspace.state.agentSettings} saveAgents={enabled=>workspace.commit(()=>({agentSettings:enabled})).then(()=>undefined)} openStudio={() => navigate("Content Studio")} openComposer={launchComposer} notify={setFeedback}/> : analytics ? <AnalyticsPage/> : settings ? <><SettingsPage preferences={preferences} account={account} accounts={socialAccounts} update={updatePreferences} saveAccount={saveAccount} openAccounts={() => navigate("Accounts")} signOut={logout} notify={setFeedback}/><KnowledgeSettings/><AutomationPanel view="settings"/><AutomationPanel view="rules"/></> : history ? <><AutomationPanel key={"runs-" + historyVersion} view="history" onRemove={setRemoval}/>
+        {creating ? <CreatePostPage key={composerDraft?.id ?? "new"} initialDraft={composerDraft} name={displayName} canUsePlatform={canUsePlatform} generateDraft={generateDraft} drafts={posts.filter(post => post.status === "Draft")} connections={connections} toggleConnection={toggleConnection} notify={setFeedback} onSave={upsertPost}/> : studio ? <ContentStudioPage version={workspace.state.version} remove={workspace.remove} posts={posts} assets={workspace.state.assets} saveAssets={items=>workspace.commit(()=>({assets:items})).then(()=>undefined)} generateDraft={generateDraft} approveDraft={async id=>{await send("/workspace/posts/"+id+"/approve");await workspace.refresh();}} upsert={async post => { await upsertPost(post); }} openComposer={launchComposer} notify={setFeedback} search={studioSearch} defaults={preferences}/> : calendar ? <ContentCalendarPage refresh={workspace.refresh} canSchedule={platform => canUsePlatform(platform,"schedule")} posts={posts} savePosts={async items => { await upsertPosts(items); }} openComposer={launchComposer} notify={setFeedback}/> : accounts ? <AccountsPage accounts={socialAccounts} posts={posts} save={saveAccount} remove={id => changeAccounts(items=>items.filter(item=>item.id!==id), "Account profile removed.")} toggle={item => saveAccount({ ...item, enabled: !item.enabled })}/> : agents ? <AiAgentsPage auto={auto} paused={preferences.paused} defaultTone={preferences.writing.tone} toggleAuto={toggleAuto} humanApproval={ruleEnabled("approvals",true)} toggleHumanApproval={()=>toggleRule("approvals")} posts={posts} refreshWorkspace={workspace.refresh} savedAgents={workspace.state.agentSettings} saveAgents={enabled=>workspace.commit(()=>({agentSettings:enabled})).then(()=>undefined)} openStudio={() => navigate("Content Studio")} openComposer={launchComposer} notify={setFeedback}/> : analytics ? <AnalyticsPage/> : settings ? <><SettingsPage preferences={preferences} account={account} accounts={socialAccounts} update={updatePreferences} saveAccount={saveAccount} openAccounts={() => navigate("Accounts")} signOut={logout} notify={setFeedback}/><KnowledgeSettings/><AutomationPanel view="settings"/><AutomationPanel view="rules"/></> : history ? <><AutomationPanel key={"runs-" + historyVersion} view="history" onRemove={setRemoval}/>
           <PublishingStatus key={"deliveries-" + historyVersion} onRemove={setRemoval} titles={Object.fromEntries(posts.map(post => [post.id, post.title]))} refresh={workspace.refresh}/></> : view === "Dashboard" ? <>
           <div className="stats-grid">{stats.map(({ icon: Icon, label, value, detail, color, target }) => <button className={`stat-card stat-card--${color}`} key={label} onClick={() => navigate(target)}><span className="stat-icon"><Icon/></span><span><small>{label}</small><strong>{value}</strong><em>{detail}</em></span></button>)}</div>
           <div className="dashboard-middle">{renderAssistant()}{performance}</div>

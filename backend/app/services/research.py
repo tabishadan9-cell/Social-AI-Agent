@@ -23,7 +23,7 @@ def build_research_agent(settings: ResearchSettings, stack: ExitStack) -> Resear
     ))
     model = ChatOllama(
         model=settings.model, base_url=str(settings.ollama_url), temperature=0,
-        num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "32768")), num_predict=int(getenv("RESEARCH_OLLAMA_OUTPUT_TOKENS", "2500")), reasoning=False,
+        num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "4096")), num_predict=int(getenv("RESEARCH_OLLAMA_OUTPUT_TOKENS", "2500")), reasoning=False,
         keep_alive=getenv("RESEARCH_OLLAMA_KEEP_ALIVE"),
         client_kwargs={"timeout": int(getenv("SOCIALAGENT_OLLAMA_TIMEOUT", "40")), "trust_env": False},
     )

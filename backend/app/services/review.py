@@ -32,7 +32,7 @@ def build_review_agent(settings: ReviewSettings, stack: ExitStack, *, preference
         allow_unverified=images.allow_unverified)
     model = ChatOllama(
         model=settings.model, base_url=str(settings.ollama_url), temperature=0,
-        num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "32768")), num_predict=5000, reasoning=False,
+        num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "4096")), num_predict=5000, reasoning=False,
         client_kwargs={"timeout": int(getenv("SOCIALAGENT_OLLAMA_TIMEOUT", "60")), "trust_env": False},
     )
     store = PostgresReviewStore(engine, BgeEmbedder(WriterSettings().embedding_path), settings.workspace, preferences)

@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
-from app.services.scheduling import reconcile
+from app.services.scheduling import local_time, preferences_for, reconcile
 
 metadata = MetaData()
 users = Table(
@@ -392,16 +392,14 @@ class WorkspaceStore:
                 ):
                     raise ValueError("Scheduling requires a date and an approved workflow draft.")
                 try:
-                    from zoneinfo import ZoneInfo
-
-                    zone = ZoneInfo(post.get("timezone") or "Asia/Karachi")
-                    when = datetime.fromisoformat(post["date"])
-                    if when.tzinfo is None:
-                        when = when.replace(tzinfo=zone)
-                    if when <= datetime.now(UTC) and (not old or old["date"] != post["date"]):
-                        raise ValueError("Choose a future scheduling time.")
-                except (KeyError, ValueError) as error:
+                    zone = post.get("timezone") or preferences_for(state)["timezone"]
+                    when = local_time(post["date"], zone)
+                except (KeyError, ValueError, OverflowError) as error:
                     raise ValueError("Choose a valid future scheduling time and time zone.") from error
+                unchanged = (old and old["status"] == "Scheduled" and old["date"] == post["date"]
+                             and old.get("timezone") == post.get("timezone"))
+                if when <= datetime.now(UTC) and not unchanged:
+                    raise ValueError("Choose a future scheduling time.")
                 platforms = post.get("selectedPlatforms") or [post["platform"]]
                 if any(not any(account["platform"] == platform and account["permissions"]["schedule"]
                                for account in accounts) for platform in platforms):

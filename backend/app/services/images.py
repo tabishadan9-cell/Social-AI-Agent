@@ -26,7 +26,7 @@ def build_image_tool(settings: ImageSettings, stack: ExitStack) -> ImageRetrieva
                          allow_unverified=settings.allow_unverified)
     planner = OllamaImagePlanner(ChatOllama(
         model=settings.model, base_url=str(settings.ollama_url), temperature=0,
-        reasoning=False, num_predict=500, num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "8192")),
+        reasoning=False, num_predict=500, num_ctx=int(getenv("SOCIALAGENT_OLLAMA_CONTEXT", "4096")),
         client_kwargs={"timeout": int(getenv("SOCIALAGENT_OLLAMA_TIMEOUT", "60")), "trust_env": False},
     ))
     return ImageRetrieval(
