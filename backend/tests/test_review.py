@@ -224,6 +224,24 @@ def test_missing_evidence_adds_research_then_reruns_writer():
     assert [report.attempt for report in store.history] == [1, 2]
 
 
+def test_unplanned_image_revision_keeps_review_for_manual_inspection():
+    issues = [
+        ReviewIssue(category="image_quality", code="image_quality", target="images", feedback="Add an image."),
+        ReviewIssue(category="factual_accuracy", code="unsupported_claim", target="research", feedback="Find evidence."),
+    ]
+    assessment = ModelAssessment(scores=scores(95), claims=[], issues=issues, feedback="Review complete.")
+    store = Store()
+    result = Supervisor({
+        Stage.WRITING: make_writer,
+        Stage.RESEARCH: lambda _: pytest.fail("Do not start a partial revision"),
+        Stage.IMAGES: lambda _: pytest.fail("Images were not requested"),
+        Stage.REVIEW: ReviewAgent(Model([assessment]), Grammar(), Images(), store),
+    }).run(WorkflowRequest(goal="Draft a post", stages=[Stage.WRITING]))
+    assert result.status == "needs_human_review"
+    assert [task.stage for task in result.tasks] == [Stage.WRITING, Stage.REVIEW]
+    assert result.tasks[-1].output.report == store.history[-1]
+
+
 def test_retry_limit_reports_manual_review_and_blocks_scheduling():
     assessment = ModelAssessment(scores=scores(50), claims=[], issues=[], feedback="Improve clarity.")
     store = Store()

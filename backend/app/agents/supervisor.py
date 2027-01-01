@@ -414,6 +414,10 @@ class Supervisor:
                 return record(Attempt(number=attempt, status="failed", detail=output.feedback), "failed", output)
             if not output.approved:
                 targets = {Stage(target) for target in report.revision_targets}
+                available = set(tasks) | {Stage.RESEARCH}
+                if not targets or not targets.issubset(available) or context.revision_budgets.get(Stage.REVIEW, 0) <= 0:
+                    detail = "No eligible revision route remains. Inspect the review report."
+                    return record(Attempt(number=attempt, status="failed", detail=detail), "blocked", output)
                 if Stage.RESEARCH in targets and Stage.RESEARCH not in tasks:
                     added = PlannedTask(stage=Stage.RESEARCH, objective=OBJECTIVES[Stage.RESEARCH])
                     plan = plan.model_copy(update={"tasks": [added, *[
@@ -422,14 +426,13 @@ class Supervisor:
                         for item in plan.tasks
                     ]]})
                     tasks[Stage.RESEARCH] = TaskProgress(stage=Stage.RESEARCH)
-                if not targets or not targets.issubset(tasks) or context.revision_budgets.get(Stage.REVIEW, 0) <= 0:
-                    return fail("No eligible revision route remains.", retryable=False)
                 rerun = set(targets)
                 for item in plan.tasks:
                     if rerun.intersection(item.depends_on) and item.stage not in {Stage.REVIEW, Stage.SCHEDULING}:
                         rerun.add(item.stage)
                 if any(context.revision_budgets.get(candidate, 0) <= 0 for candidate in rerun):
-                    return fail("A required revision exceeded its retry budget.", retryable=False)
+                    detail = "A required revision exceeded its retry budget."
+                    return record(Attempt(number=attempt, status="failed", detail=detail), "blocked", output)
                 for candidate in rerun:
                     previous = tasks[candidate]
                     tasks[candidate] = previous.model_copy(update={

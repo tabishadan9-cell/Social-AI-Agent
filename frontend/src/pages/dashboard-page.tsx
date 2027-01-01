@@ -219,7 +219,7 @@ export function DashboardPage({ account, navigateToLogin, creating, setCreating,
       .then(()=>{setPanel(null);setFeedback("Post removed.");}).catch(error=>setFeedback(errorText(error)));
   }
   async function generateDraft(topic:string, platform:string, tone?:Brief["writing"], source?:string[]) {
-    const job=await startRun({goal:topic,platform:platformSlug(platform),stages:["writing"],writing:tone,source_material:source});
+    const job=await startRun({goal:topic,platform:platformSlug(platform),stages:["writing"],writing:{...tone,count:1,variations:1},source_material:source});
     const run=await waitForRun(job.id);
     const fresh=await workspace.refresh();
     const draft=fresh.posts.find(post=>post.workflowId===run.id);

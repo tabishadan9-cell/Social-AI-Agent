@@ -5,7 +5,7 @@ import type { StudioAsset } from "@/store/studio-data";
 
 export type User = { id:string; firstName:string; lastName:string; email:string };
 export type Stage = "research"|"writing"|"images"|"review"|"scheduling"|"analytics";
-export type Brief = { goal:string; platform?:"linkedin"|"facebook"|"instagram"|"x"; stages:Stage[]; instructions?:string[]; source_material?:string[]; writing?:{ tone?:"professional"|"educational"|"conversational"; count?:number } };
+export type Brief = { goal:string; platform?:"linkedin"|"facebook"|"instagram"|"x"; stages:Stage[]; instructions?:string[]; source_material?:string[]; writing?:{ tone?:"professional"|"educational"|"conversational"; count?:number; variations?:number } };
 export type Task = { stage:Stage; status:"pending"|"succeeded"|"failed"|"blocked"; detail?:string; attempts:{status:string;detail:string}[] };
 export type Run = { id:string; status:string; control:string; brief:Brief; has_saved_draft?:boolean;
   progress:{ stage:Stage|null; tasks:Task[] }; result?:{ termination_reason:string; tasks:(Task & {output?: { report?: { posts:{status:string;total:number;feedback:string;issues:{feedback:string}[]}[] }; research?:{summary:string;gaps?:string[];topics:{title:string;angle:string}[]}; attached?:{source_url:string;license_url:string;license:string;author:string|null}[]; unavailable?:{reason:string}[] }})[] } };
